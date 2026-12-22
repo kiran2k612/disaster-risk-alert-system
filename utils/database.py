@@ -1,0 +1,99 @@
+import os
+import sqlite3
+from datetime import datetime
+
+DB_PATH = "data/disaster_alerts.db"
+
+
+def get_conn():
+    os.makedirs("data", exist_ok=True)
+    return sqlite3.connect(DB_PATH)
+
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS community_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                locality TEXT NOT NULL,
+                issue_type TEXT NOT NULL,
+                severity INTEGER NOT NULL,
+                description TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS alert_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                locality TEXT NOT NULL,
+                risk_level TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                message TEXT NOT NULL,
+                telegram_sent INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+
+def add_report(locality: str, issue_type: str, severity: int, description: str = ""):
+    init_db()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO community_reports (locality, issue_type, severity, description, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (locality, issue_type, int(severity), description.strip(), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+
+def get_locality_report_stats(locality: str):
+    init_db()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT issue_type, severity FROM community_reports WHERE locality = ? ORDER BY id DESC LIMIT 30",
+            (locality,),
+        ).fetchall()
+
+    if not rows:
+        return {"count": 0, "avg_severity": 0.0, "power_outage": 0, "drain_boost": 0.0, "road_boost": 0.0}
+
+    count = len(rows)
+    avg_sev = sum(r[1] for r in rows) / count
+    power_outage = 1 if any(r[0] == "Power Outage" for r in rows) else 0
+    drain_boost = min(3.0, sum(1.0 for r in rows if r[0] == "Blocked Drain"))
+    road_boost = min(3.0, sum(1.0 for r in rows if r[0] == "Damaged / Flooded Road"))
+
+    return {
+        "count": count,
+        "avg_severity": round(avg_sev, 1),
+        "power_outage": power_outage,
+        "drain_boost": drain_boost,
+        "road_boost": road_boost,
+    }
+
+
+def get_recent_reports(limit: int = 20):
+    init_db()
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT locality, issue_type, severity, description, created_at FROM community_reports ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+
+
+def log_alert(locality: str, risk_level: str, confidence: float, message: str, telegram_sent: bool):
+    init_db()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO alert_logs (locality, risk_level, confidence, message, telegram_sent, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (locality, risk_level, round(confidence, 3), message, int(telegram_sent), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+
+def get_recent_alerts(limit: int = 20):
+    init_db()
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT locality, risk_level, confidence, message, telegram_sent, created_at FROM alert_logs ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
