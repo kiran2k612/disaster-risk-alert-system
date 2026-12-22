@@ -25,7 +25,7 @@ from utils.database import (
 )
 from utils.localities import LOCALITIES
 from utils.scheduler import get_monitor_status, poll_all_subscribers_once, start_background_monitor
-from utils.weather import fetch_live_weather
+from utils.weather import fetch_elevation, fetch_live_weather
 
 st.set_page_config(
     page_title="Community Disaster Risk & Adaptive Alert System",
@@ -33,7 +33,6 @@ st.set_page_config(
     layout="wide",
 )
 
-# Load Streamlit Cloud secrets into env vars if present (works locally via .env too)
 try:
     for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
         if key in st.secrets and not os.getenv(key):
@@ -73,6 +72,11 @@ def get_cached_place_name(lat: float, lon: float):
 
 
 @st.cache_data(ttl=3600)
+def get_cached_elevation(lat: float, lon: float):
+    return fetch_elevation(lat, lon)
+
+
+@st.cache_data(ttl=3600)
 def get_cached_bot_username():
     return get_bot_username()
 
@@ -89,8 +93,9 @@ if use_gps:
         u_lat = loc["coords"]["latitude"]
         u_lon = loc["coords"]["longitude"]
         u_name = get_cached_place_name(u_lat, u_lon)
-        user_location = {"name": u_name, "lat": u_lat, "lon": u_lon}
-        st.sidebar.success(f"Detected: **{u_name}**")
+        u_elev = get_cached_elevation(u_lat, u_lon)
+        user_location = {"name": u_name, "lat": u_lat, "lon": u_lon, "elevation_m": u_elev}
+        st.sidebar.success(f"Detected: **{u_name}** ({u_elev} m elev.)")
     else:
         st.sidebar.info("Allow location access in your browser popup to check weather for your exact spot.")
 
@@ -167,7 +172,11 @@ if user_location:
         user_location["name"],
         u_weather,
         sim_override=sim_override,
-        custom_base={"elevation_m": 6.0, "drainage_blockage": 5.0, "road_damage": 4.0},
+        custom_base={
+            "elevation_m": user_location["elevation_m"],
+            "drainage_blockage": 5.0,
+            "road_damage": 4.0,
+        },
     )
     user_result["lat"] = user_location["lat"]
     user_result["lon"] = user_location["lon"]
@@ -188,11 +197,11 @@ st.title("🚨 AI-Based Community-Level Disaster Risk & Adaptive Alert System")
 if user_result:
     uf = user_result["features"]
     with st.container(border=True):
-        c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1])
+        c1, c2, c3, c4 = st.columns([2.4, 1, 1, 1])
         c1.markdown(f"### 📍 Your Live Area: {user_result['locality']}")
-        c1.caption(user_result["safety_step"])
+        c1.caption(f"**Key Drivers:** {user_result['drivers']} — {user_result['safety_step']}")
         c2.metric("Your Risk", user_result["risk_level"], f"{user_result['confidence']*100:.0f}% conf.")
-        c3.metric("Live Rain", f"{uf['rainfall_mm']} mm")
+        c3.metric("Live Rain", f"{uf['rainfall_mm']} mm", f"Elev. {uf['elevation_m']} m")
         c4.metric("Wind / Temp", f"{uf['wind_speed_kmh']} km/h", f"{uf['temperature_c']}°C")
 
 high_crit = sum(1 for r in results if r["risk_level"] in ("High", "Critical"))
@@ -226,9 +235,10 @@ with tab1:
             popup=folium.Popup(
                 f"<b>📍 Your Location: {user_result['locality']}</b><br>"
                 f"<b>Risk:</b> {user_result['risk_level']} ({user_result['confidence']*100:.1f}%)<br>"
-                f"<b>Rain:</b> {uf['rainfall_mm']} mm | <b>Wind:</b> {uf['wind_speed_kmh']} km/h<br>"
+                f"<b>Drivers:</b> {user_result['drivers']}<br>"
+                f"<b>Rain:</b> {uf['rainfall_mm']} mm | <b>Elev:</b> {uf['elevation_m']} m<br>"
                 f"<i>{user_result['safety_step']}</i>",
-                max_width=280,
+                max_width=300,
             ),
         ).add_to(m)
 
@@ -246,10 +256,10 @@ with tab1:
             popup=folium.Popup(
                 f"<b>{r['locality']}</b><br>"
                 f"<b>Risk:</b> {r['risk_level']} ({r['confidence']*100:.1f}%)<br>"
-                f"<b>Rain:</b> {f['rainfall_mm']} mm | <b>Wind:</b> {f['wind_speed_kmh']} km/h<br>"
-                f"<b>Drainage:</b> {f['drainage_blockage']}/10 | <b>Reports:</b> {f['community_reports']}<br>"
+                f"<b>Drivers:</b> {r['drivers']}<br>"
+                f"<b>Rain:</b> {f['rainfall_mm']} mm | <b>Reports (24h):</b> {f['community_reports']}<br>"
                 f"<i>{r['safety_step']}</i>",
-                max_width=280,
+                max_width=300,
             ),
         ).add_to(m)
 
@@ -262,9 +272,8 @@ with tab1:
             "Locality": r["locality"],
             "Risk Level": r["risk_level"],
             "Confidence": f"{r['confidence']*100:.1f}%",
-            "Rainfall (mm)": r["features"]["rainfall_mm"],
-            "Drainage (0-10)": r["features"]["drainage_blockage"],
-            "Reports": r["features"]["community_reports"],
+            "Key Risk Drivers": r["drivers"],
+            "Reports (24h)": r["features"]["community_reports"],
             "Recommended Action": r["safety_step"],
         }
         for r in all_rows
@@ -274,6 +283,7 @@ with tab1:
 # --- TAB 2: Community Incident Reporting ---
 with tab2:
     st.subheader("Submit a Live Community Incident Report")
+    st.caption("Reports automatically factor into locality risk for 24 hours and include duplicate spam protection.")
     locality_choices = ([user_result["locality"]] if user_result else []) + list(LOCALITIES.keys())
 
     with st.form("report_form", clear_on_submit=True):
@@ -286,9 +296,12 @@ with tab2:
         rep_severity = st.slider("Severity (1 = Minor, 5 = Emergency)", 1, 5, 3)
         rep_desc = st.text_input("Short Description (optional)", placeholder="e.g., Main road flooded near bridge")
         if st.form_submit_button("Submit Report & Recalculate Risk", type="primary"):
-            add_report(rep_locality, rep_issue, rep_severity, rep_desc)
-            st.success(f"Report logged for **{rep_locality}**! Risk map updated.")
-            st.rerun()
+            ok, msg = add_report(rep_locality, rep_issue, rep_severity, rep_desc)
+            if ok:
+                st.success(msg)
+                st.rerun()
+            else:
+                st.warning(msg)
 
     recent = get_recent_reports(limit=15)
     if recent:
@@ -348,10 +361,15 @@ with tab3:
 
 # --- TAB 4: AI Model & Metrics ---
 with tab4:
-    st.subheader("Trained Random Forest Model Evaluation")
+    st.subheader("AI Model Comparison & Evaluation")
     if os.path.exists("model/metrics.json"):
         with open("model/metrics.json") as f:
             metrics = json.load(f)
+
+        st.info(
+            f"**Active Best Model:** {metrics.get('best_model', 'Random Forest')}  |  "
+            f"**Dataset:** {metrics.get('data_source', 'Hybrid')}"
+        )
 
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("Accuracy", f"{metrics['accuracy']*100:.2f}%")
@@ -360,11 +378,28 @@ with tab4:
         m4.metric("F1-Score", f"{metrics['f1_score']*100:.2f}%")
         m5.metric("Alert Speed", f"{metrics['avg_prediction_ms']} ms")
 
-        st.subheader("Feature Importance (What Drives Locality Risk)")
-        imp_df = pd.DataFrame(
-            list(metrics["feature_importance"].items()),
-            columns=["Feature", "Importance"],
-        ).sort_values("Importance", ascending=False)
-        st.bar_chart(imp_df.set_index("Feature"))
+        if "model_comparison" in metrics:
+            st.subheader("4-Model Benchmark Comparison")
+            st.dataframe(pd.DataFrame(metrics["model_comparison"]), use_container_width=True, hide_index=True)
+
+        col_cm, col_imp = st.columns(2)
+        with col_cm:
+            if "confusion_matrix" in metrics:
+                st.subheader("Confusion Matrix (Actual vs. Predicted)")
+                labels = metrics.get("labels", ["Low", "Moderate", "High", "Critical"])
+                cm_df = pd.DataFrame(
+                    metrics["confusion_matrix"],
+                    index=[f"Actual: {l}" for l in labels],
+                    columns=[f"Pred: {l}" for l in labels],
+                )
+                st.dataframe(cm_df, use_container_width=True)
+
+        with col_imp:
+            st.subheader("Feature Importance")
+            imp_df = pd.DataFrame(
+                list(metrics["feature_importance"].items()),
+                columns=["Feature", "Importance"],
+            ).sort_values("Importance", ascending=False)
+            st.bar_chart(imp_df.set_index("Feature"))
     else:
         st.warning("Run `python model/train_model.py` to generate model metrics.")

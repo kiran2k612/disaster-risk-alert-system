@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DB_PATH = "data/disaster_alerts.db"
 
@@ -45,7 +45,6 @@ def init_db():
                 last_alert_at TEXT DEFAULT ''
             )
         """)
-        # Safely migrate existing DBs without losing saved subscribers
         cols = [r[1] for r in conn.execute("PRAGMA table_info(subscribers)").fetchall()]
         if "last_risk_level" not in cols:
             conn.execute("ALTER TABLE subscribers ADD COLUMN last_risk_level TEXT DEFAULT 'Low'")
@@ -53,22 +52,37 @@ def init_db():
             conn.execute("ALTER TABLE subscribers ADD COLUMN last_alert_at TEXT DEFAULT ''")
 
 
-def add_report(locality: str, issue_type: str, severity: int, description: str = ""):
+def add_report(locality: str, issue_type: str, severity: int, description: str = "") -> tuple[bool, str]:
+    """Save a community report with 2-minute duplicate spam protection."""
     init_db()
+    cutoff = (datetime.now() - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
     with get_conn() as conn:
+        dup = conn.execute(
+            """SELECT id FROM community_reports
+               WHERE locality = ? AND issue_type = ? AND created_at >= ? LIMIT 1""",
+            (locality, issue_type, cutoff),
+        ).fetchone()
+        if dup:
+            return False, f"A similar {issue_type} report for {locality} was just logged (duplicate protection)."
+
         conn.execute(
             """INSERT INTO community_reports (locality, issue_type, severity, description, created_at)
                VALUES (?, ?, ?, ?, ?)""",
             (locality, issue_type, int(severity), description.strip(), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         )
+    return True, f"Report logged for **{locality}**! Risk map updated."
 
 
-def get_locality_report_stats(locality: str):
+def get_locality_report_stats(locality: str, hours: int = 24):
+    """Aggregate only active community reports from the last `hours` (24h decay)."""
     init_db()
+    cutoff = (datetime.now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT issue_type, severity FROM community_reports WHERE locality = ? ORDER BY id DESC LIMIT 30",
-            (locality,),
+            """SELECT issue_type, severity FROM community_reports
+               WHERE locality = ? AND created_at >= ?
+               ORDER BY id DESC LIMIT 30""",
+            (locality, cutoff),
         ).fetchall()
 
     if not rows:

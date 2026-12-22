@@ -30,3 +30,17 @@ def fetch_live_weather(lat: float, lon: float) -> dict:
             "water_level_cm": 20.0,
             "source": "Fallback (Offline)",
         }
+
+
+def fetch_elevation(lat: float, lon: float) -> float:
+    """Fetch real terrain elevation (meters) from Open-Meteo's free Elevation API."""
+    try:
+        resp = requests.get(
+            f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}",
+            timeout=6,
+        )
+        resp.raise_for_status()
+        elev = resp.json().get("elevation", [6.0])
+        return round(float(elev[0]), 1) if elev else 6.0
+    except Exception:
+        return 6.0

@@ -1,3 +1,4 @@
+import functools
 import os
 import joblib
 import pandas as pd
@@ -18,6 +19,35 @@ SAFETY_STEPS = {
     "High": "High local risk! Move vehicles/valuables to higher ground and avoid flooded streets.",
     "Critical": "CRITICAL ALERT! Evacuate low-lying areas immediately and follow local rescue instructions.",
 }
+
+
+@functools.lru_cache(maxsize=1)
+def load_risk_model():
+    """Load the trained ML model once and keep it cached in memory."""
+    return joblib.load(MODEL_PATH)
+
+
+def explain_risk_drivers(row: dict) -> str:
+    """Return top human-readable factors driving the locality's current risk."""
+    drivers = []
+    if row["rainfall_mm"] >= 40:
+        drivers.append(f"Heavy Rainfall ({row['rainfall_mm']} mm)")
+    if row["water_level_cm"] >= 45:
+        drivers.append(f"High Water Level ({row['water_level_cm']} cm)")
+    if row["wind_speed_kmh"] >= 45:
+        drivers.append(f"Strong Wind ({row['wind_speed_kmh']} km/h)")
+    if row["drainage_blockage"] >= 6.5:
+        drivers.append(f"Blocked Drains ({row['drainage_blockage']}/10)")
+    if row["road_damage"] >= 6.0:
+        drivers.append(f"Damaged Roads ({row['road_damage']}/10)")
+    if row["elevation_m"] <= 4.5:
+        drivers.append(f"Low Elevation ({row['elevation_m']} m)")
+    if row["community_reports"] >= 3:
+        drivers.append(f"{row['community_reports']} Recent Community Reports")
+    if row["power_outage"] == 1:
+        drivers.append("Active Power Outage")
+
+    return ", ".join(drivers[:3]) if drivers else "Normal weather & baseline local conditions"
 
 
 def _load_env_file():
@@ -48,7 +78,6 @@ def get_bot_username() -> str:
 
 
 def verify_telegram_link(link_code: str) -> tuple[bool, str, str]:
-    """Check Telegram getUpdates for a user who pressed Start with /start <link_code>."""
     token = get_bot_token()
     if not token:
         return False, "", "Bot token not configured."
@@ -69,7 +98,6 @@ def verify_telegram_link(link_code: str) -> tuple[bool, str, str]:
 
 
 def reverse_geocode(lat: float, lon: float) -> str:
-    """Convert GPS coordinates into a readable neighborhood/town name using free Nominatim."""
     try:
         r = requests.get(
             f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lon}",
@@ -92,7 +120,6 @@ def reverse_geocode(lat: float, lon: float) -> str:
 
 
 def send_telegram_alert(message: str, bot_token: str = "", chat_id: str = "") -> tuple[bool, str]:
-    """Send an adaptive alert using the free Telegram Bot API."""
     _load_env_file()
     token = bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")
     cid = chat_id or os.getenv("TELEGRAM_CHAT_ID", "")
@@ -121,12 +148,12 @@ def predict_locality_risk(
     sim_override: dict | None = None,
     custom_base: dict | None = None,
 ) -> dict:
-    """Combine weather + local infrastructure + community reports and predict risk."""
-    model = joblib.load(MODEL_PATH)
+    """Combine weather + local infrastructure + 24h community reports and predict risk."""
+    model = load_risk_model()
     base = custom_base or LOCALITIES.get(
         locality, {"elevation_m": 6.0, "drainage_blockage": 5.0, "road_damage": 4.0}
     )
-    stats = get_locality_report_stats(locality)
+    stats = get_locality_report_stats(locality, hours=24)
 
     row = {
         "rainfall_mm": weather["rainfall_mm"],
@@ -149,12 +176,13 @@ def predict_locality_risk(
     pred = model.predict(X_df)[0]
     probs = model.predict_proba(X_df)[0]
     confidence = float(max(probs))
+    drivers = explain_risk_drivers(row)
 
     alert_msg = (
         f"🚨 *Adaptive Disaster Alert — {locality}*\n"
         f"*Risk Level:* {pred.upper()} ({confidence * 100:.1f}% confidence)\n"
+        f"*Key Drivers:* {drivers}\n"
         f"*Rainfall:* {row['rainfall_mm']} mm | *Wind:* {row['wind_speed_kmh']} km/h\n"
-        f"*Community Reports:* {row['community_reports']} | *Drainage Score:* {row['drainage_blockage']}/10\n"
         f"*Action:* {SAFETY_STEPS[pred]}"
     )
 
@@ -162,6 +190,7 @@ def predict_locality_risk(
         "locality": locality,
         "risk_level": pred,
         "confidence": confidence,
+        "drivers": drivers,
         "features": row,
         "safety_step": SAFETY_STEPS[pred],
         "alert_message": alert_msg,

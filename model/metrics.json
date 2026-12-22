@@ -1,33 +1,88 @@
 {
-  "accuracy": 0.7967,
-  "precision": 0.7978,
-  "recall": 0.7967,
-  "f1_score": 0.7902,
-  "avg_prediction_ms": 0.029,
-  "features": [
-    "rainfall_mm",
-    "wind_speed_kmh",
-    "temperature_c",
-    "humidity_pct",
-    "water_level_cm",
-    "drainage_blockage",
-    "road_damage",
-    "power_outage",
-    "elevation_m",
-    "community_reports",
-    "avg_report_severity"
+  "best_model": "Logistic Regression",
+  "data_source": "Hybrid (Real Open-Meteo Bhimavaram Weather + Locality Profiles)",
+  "accuracy": 0.9017,
+  "precision": 0.8995,
+  "recall": 0.9017,
+  "f1_score": 0.9001,
+  "avg_prediction_ms": 0.002,
+  "labels": [
+    "Low",
+    "Moderate",
+    "High",
+    "Critical"
+  ],
+  "confusion_matrix": [
+    [
+      328,
+      19,
+      0,
+      0
+    ],
+    [
+      29,
+      82,
+      2,
+      0
+    ],
+    [
+      0,
+      1,
+      50,
+      5
+    ],
+    [
+      0,
+      0,
+      3,
+      81
+    ]
+  ],
+  "model_comparison": [
+    {
+      "Model": "Logistic Regression",
+      "Accuracy (%)": 90.17,
+      "Precision (%)": 89.95,
+      "Recall (%)": 90.17,
+      "F1-Score (%)": 90.01,
+      "Speed (ms)": 0.002
+    },
+    {
+      "Model": "Decision Tree",
+      "Accuracy (%)": 80.5,
+      "Precision (%)": 80.61,
+      "Recall (%)": 80.5,
+      "F1-Score (%)": 80.51,
+      "Speed (ms)": 0.001
+    },
+    {
+      "Model": "Random Forest",
+      "Accuracy (%)": 87.0,
+      "Precision (%)": 86.57,
+      "Recall (%)": 87.0,
+      "F1-Score (%)": 86.54,
+      "Speed (ms)": 0.024
+    },
+    {
+      "Model": "Gradient Boosting",
+      "Accuracy (%)": 86.17,
+      "Precision (%)": 85.76,
+      "Recall (%)": 86.17,
+      "F1-Score (%)": 85.73,
+      "Speed (ms)": 0.015
+    }
   ],
   "feature_importance": {
-    "rainfall_mm": 0.2081,
-    "wind_speed_kmh": 0.0808,
-    "temperature_c": 0.0466,
-    "humidity_pct": 0.0473,
-    "water_level_cm": 0.177,
-    "drainage_blockage": 0.1113,
-    "road_damage": 0.067,
-    "power_outage": 0.0245,
-    "elevation_m": 0.0637,
-    "community_reports": 0.101,
-    "avg_report_severity": 0.0727
+    "rainfall_mm": 0.1876,
+    "wind_speed_kmh": 0.1363,
+    "temperature_c": 0.0291,
+    "humidity_pct": 0.0316,
+    "water_level_cm": 0.1754,
+    "drainage_blockage": 0.1111,
+    "road_damage": 0.0582,
+    "power_outage": 0.0322,
+    "elevation_m": 0.0433,
+    "community_reports": 0.1216,
+    "avg_report_severity": 0.0734
   }
 }
