@@ -24,6 +24,7 @@ from utils.database import (
     save_subscriber,
 )
 from utils.localities import LOCALITIES
+from utils.scheduler import get_monitor_status, poll_all_subscribers_once, start_background_monitor
 from utils.weather import fetch_live_weather
 
 st.set_page_config(
@@ -41,6 +42,14 @@ except Exception:
     pass
 
 init_db()
+
+
+@st.cache_resource
+def init_auto_monitor():
+    return start_background_monitor(interval_minutes=15)
+
+
+init_auto_monitor()
 
 RISK_COLORS = {"Low": "green", "Moderate": "orange", "High": "red", "Critical": "darkred"}
 RISK_ORDER = {"Critical": 3, "High": 2, "Moderate": 1, "Low": 0}
@@ -68,7 +77,7 @@ def get_cached_bot_username():
     return get_bot_username()
 
 
-# --- Sidebar: Live Location + Telegram Linking + Demo Mode ---
+# --- Sidebar: Live Location + Telegram Linking + Auto-Monitor ---
 st.sidebar.title("📍 Your Location & Alerts")
 
 use_gps = st.sidebar.toggle("Use My Browser GPS Location", value=True)
@@ -91,6 +100,14 @@ st.sidebar.subheader("📲 Link Your Telegram")
 bot_user = get_cached_bot_username()
 if st.session_state["user_chat_id"]:
     st.sidebar.success(f"Linked as **{st.session_state['user_name']}**")
+    if user_location:
+        save_subscriber(
+            st.session_state["user_chat_id"],
+            st.session_state["user_name"],
+            user_location["name"],
+            user_location["lat"],
+            user_location["lon"],
+        )
 elif bot_user:
     code = st.session_state["link_code"]
     deep_link = f"https://t.me/{bot_user}?start={code}"
@@ -106,7 +123,8 @@ elif bot_user:
             u_lon = user_location["lon"] if user_location else 81.5212
             save_subscriber(cid, name, loc_label, u_lat, u_lon)
             send_telegram_alert(
-                f"✅ *Linked Successfully!*\nHi {name}, you'll now receive localized disaster alerts for *{loc_label}*.",
+                f"✅ *Linked Successfully!*\nHi {name}, your location (*{loc_label}*) is saved. "
+                f"We will poll weather every 15 minutes and send automatic alerts if disaster risk rises.",
                 chat_id=cid,
             )
             st.sidebar.success("Telegram linked! Check your phone.")
@@ -115,6 +133,12 @@ elif bot_user:
             st.sidebar.warning(name)
 else:
     st.sidebar.warning("Add TELEGRAM_BOT_TOKEN in .env or Streamlit Secrets to enable linking.")
+
+status = get_monitor_status()
+st.sidebar.caption(f"🟢 Auto-monitor active (every 15 min) | Last check: {status['last_poll']}")
+if st.sidebar.button("🔄 Poll Weather Now", use_container_width=True):
+    res_state = poll_all_subscribers_once(force_notify=True)
+    st.sidebar.success(f"Checked at {res_state['last_poll']} ({res_state['alerts_sent_last_run']} alert(s) sent)")
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("⚙️ Weather Input Mode")
@@ -164,19 +188,12 @@ st.title("🚨 AI-Based Community-Level Disaster Risk & Adaptive Alert System")
 if user_result:
     uf = user_result["features"]
     with st.container(border=True):
-        c1, c2, c3, c4, c5 = st.columns([2, 1, 1, 1, 1.4])
+        c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1])
         c1.markdown(f"### 📍 Your Live Area: {user_result['locality']}")
         c1.caption(user_result["safety_step"])
         c2.metric("Your Risk", user_result["risk_level"], f"{user_result['confidence']*100:.0f}% conf.")
         c3.metric("Live Rain", f"{uf['rainfall_mm']} mm")
         c4.metric("Wind / Temp", f"{uf['wind_speed_kmh']} km/h", f"{uf['temperature_c']}°C")
-        if c5.button("📲 Send My Area Alert", type="primary", use_container_width=True):
-            target_cid = st.session_state["user_chat_id"]
-            sent, msg = trigger_adaptive_alert(user_result, send_telegram=True, chat_id=target_cid)
-            if sent:
-                st.success("Alert sent to your Telegram!")
-            else:
-                st.warning(msg)
 
 high_crit = sum(1 for r in results if r["risk_level"] in ("High", "Critical"))
 total_reports = len(get_recent_reports(limit=500))
@@ -302,17 +319,20 @@ with tab3:
             st.info("No subscribers linked yet. Link your Telegram in the sidebar first.")
         else:
             ok_count = 0
-            for cid, name, loc_name, _, _, _ in subs:
-                sent, _ = send_telegram_alert(selected_res["alert_message"], chat_id=cid)
+            for row in subs:
+                sent, _ = send_telegram_alert(selected_res["alert_message"], chat_id=row[0])
                 if sent:
                     ok_count += 1
             st.success(f"Sent alert to {ok_count}/{len(subs)} linked Telegram users.")
 
-    st.subheader("Linked Telegram Subscribers")
+    st.subheader("Linked Telegram Subscribers (Auto-Polled Every 15 Min)")
     subs = get_subscribers()
     if subs:
         st.dataframe(
-            pd.DataFrame(subs, columns=["Chat ID", "Name", "Location", "Lat", "Lon", "Linked At"]),
+            pd.DataFrame(
+                subs,
+                columns=["Chat ID", "Name", "Location", "Lat", "Lon", "Linked At", "Last Risk", "Last Alert"],
+            ),
             use_container_width=True,
             hide_index=True,
         )
@@ -346,3 +366,5 @@ with tab4:
             columns=["Feature", "Importance"],
         ).sort_values("Importance", ascending=False)
         st.bar_chart(imp_df.set_index("Feature"))
+    else:
+        st.warning("Run `python model/train_model.py` to generate model metrics.")

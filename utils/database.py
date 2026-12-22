@@ -40,9 +40,17 @@ def init_db():
                 location_name TEXT,
                 lat REAL,
                 lon REAL,
-                linked_at TEXT NOT NULL
+                linked_at TEXT NOT NULL,
+                last_risk_level TEXT DEFAULT 'Low',
+                last_alert_at TEXT DEFAULT ''
             )
         """)
+        # Safely migrate existing DBs without losing saved subscribers
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(subscribers)").fetchall()]
+        if "last_risk_level" not in cols:
+            conn.execute("ALTER TABLE subscribers ADD COLUMN last_risk_level TEXT DEFAULT 'Low'")
+        if "last_alert_at" not in cols:
+            conn.execute("ALTER TABLE subscribers ADD COLUMN last_alert_at TEXT DEFAULT ''")
 
 
 def add_report(locality: str, issue_type: str, severity: int, description: str = ""):
@@ -113,8 +121,13 @@ def save_subscriber(chat_id: str, name: str, location_name: str, lat: float, lon
     init_db()
     with get_conn() as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO subscribers (chat_id, name, location_name, lat, lon, linked_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO subscribers (chat_id, name, location_name, lat, lon, linked_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(chat_id) DO UPDATE SET
+                 name=excluded.name,
+                 location_name=excluded.location_name,
+                 lat=excluded.lat,
+                 lon=excluded.lon""",
             (str(chat_id), name, location_name, lat, lon, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         )
 
@@ -123,5 +136,14 @@ def get_subscribers():
     init_db()
     with get_conn() as conn:
         return conn.execute(
-            "SELECT chat_id, name, location_name, lat, lon, linked_at FROM subscribers ORDER BY linked_at DESC"
+            "SELECT chat_id, name, location_name, lat, lon, linked_at, last_risk_level, last_alert_at FROM subscribers ORDER BY linked_at DESC"
         ).fetchall()
+
+
+def update_subscriber_alert_state(chat_id: str, risk_level: str):
+    init_db()
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE subscribers SET last_risk_level = ?, last_alert_at = ? WHERE chat_id = ?",
+            (risk_level, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), str(chat_id)),
+        )
