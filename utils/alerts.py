@@ -31,6 +31,66 @@ def _load_env_file():
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def get_bot_token() -> str:
+    _load_env_file()
+    return os.getenv("TELEGRAM_BOT_TOKEN", "")
+
+
+def get_bot_username() -> str:
+    token = get_bot_token()
+    if not token:
+        return ""
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=6).json()
+        return r.get("result", {}).get("username", "") if r.get("ok") else ""
+    except Exception:
+        return ""
+
+
+def verify_telegram_link(link_code: str) -> tuple[bool, str, str]:
+    """Check Telegram getUpdates for a user who pressed Start with /start <link_code>."""
+    token = get_bot_token()
+    if not token:
+        return False, "", "Bot token not configured."
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=8).json()
+        if not r.get("ok"):
+            return False, "", r.get("description", "Failed to check Telegram updates.")
+        for upd in reversed(r.get("result", [])):
+            msg = upd.get("message", {})
+            text = msg.get("text", "").strip()
+            if text == f"/start {link_code}" or text == link_code:
+                chat_id = str(msg["chat"]["id"])
+                name = msg.get("from", {}).get("first_name", "User")
+                return True, chat_id, name
+        return False, "", "No confirmation found yet. Open the bot link, tap Start, then click Verify again."
+    except Exception as e:
+        return False, "", str(e)
+
+
+def reverse_geocode(lat: float, lon: float) -> str:
+    """Convert GPS coordinates into a readable neighborhood/town name using free Nominatim."""
+    try:
+        r = requests.get(
+            f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lon}",
+            headers={"User-Agent": "CommunityDisasterAlertSystem/1.0"},
+            timeout=6,
+        ).json()
+        addr = r.get("address", {})
+        area = (
+            addr.get("suburb")
+            or addr.get("neighbourhood")
+            or addr.get("village")
+            or addr.get("town")
+            or addr.get("city")
+            or "Your Location"
+        )
+        state = addr.get("state", "")
+        return f"{area}, {state}".strip(", ")
+    except Exception:
+        return f"My Location ({lat:.3f}, {lon:.3f})"
+
+
 def send_telegram_alert(message: str, bot_token: str = "", chat_id: str = "") -> tuple[bool, str]:
     """Send an adaptive alert using the free Telegram Bot API."""
     _load_env_file()
@@ -38,7 +98,7 @@ def send_telegram_alert(message: str, bot_token: str = "", chat_id: str = "") ->
     cid = chat_id or os.getenv("TELEGRAM_CHAT_ID", "")
 
     if not token or not cid:
-        return False, "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in .env"
+        return False, "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     try:
@@ -55,10 +115,17 @@ def send_telegram_alert(message: str, bot_token: str = "", chat_id: str = "") ->
         return False, str(e)
 
 
-def predict_locality_risk(locality: str, weather: dict, sim_override: dict | None = None) -> dict:
+def predict_locality_risk(
+    locality: str,
+    weather: dict,
+    sim_override: dict | None = None,
+    custom_base: dict | None = None,
+) -> dict:
     """Combine weather + local infrastructure + community reports and predict risk."""
     model = joblib.load(MODEL_PATH)
-    base = LOCALITIES[locality]
+    base = custom_base or LOCALITIES.get(
+        locality, {"elevation_m": 6.0, "drainage_blockage": 5.0, "road_damage": 4.0}
+    )
     stats = get_locality_report_stats(locality)
 
     row = {
@@ -101,10 +168,10 @@ def predict_locality_risk(locality: str, weather: dict, sim_override: dict | Non
     }
 
 
-def trigger_adaptive_alert(result: dict, send_telegram: bool = True):
+def trigger_adaptive_alert(result: dict, send_telegram: bool = True, chat_id: str = ""):
     sent = False
     status = "Logged locally (Telegram off)"
     if send_telegram:
-        sent, status = send_telegram_alert(result["alert_message"])
+        sent, status = send_telegram_alert(result["alert_message"], chat_id=chat_id)
     log_alert(result["locality"], result["risk_level"], result["confidence"], result["alert_message"], sent)
     return sent, status

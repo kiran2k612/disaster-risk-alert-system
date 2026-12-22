@@ -6,3 +6,4 @@ folium
 streamlit-folium
 requests
 joblib
+streamlit-js-eval

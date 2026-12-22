@@ -33,6 +33,16 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS subscribers (
+                chat_id TEXT PRIMARY KEY,
+                name TEXT,
+                location_name TEXT,
+                lat REAL,
+                lon REAL,
+                linked_at TEXT NOT NULL
+            )
+        """)
 
 
 def add_report(locality: str, issue_type: str, severity: int, description: str = ""):
@@ -96,4 +106,22 @@ def get_recent_alerts(limit: int = 20):
         return conn.execute(
             "SELECT locality, risk_level, confidence, message, telegram_sent, created_at FROM alert_logs ORDER BY id DESC LIMIT ?",
             (limit,),
+        ).fetchall()
+
+
+def save_subscriber(chat_id: str, name: str, location_name: str, lat: float, lon: float):
+    init_db()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO subscribers (chat_id, name, location_name, lat, lon, linked_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (str(chat_id), name, location_name, lat, lon, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+
+def get_subscribers():
+    init_db()
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT chat_id, name, location_name, lat, lon, linked_at FROM subscribers ORDER BY linked_at DESC"
         ).fetchall()
