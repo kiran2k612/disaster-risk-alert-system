@@ -1,0 +1,33 @@
+{
+  "accuracy": 0.7967,
+  "precision": 0.7978,
+  "recall": 0.7967,
+  "f1_score": 0.7902,
+  "avg_prediction_ms": 0.029,
+  "features": [
+    "rainfall_mm",
+    "wind_speed_kmh",
+    "temperature_c",
+    "humidity_pct",
+    "water_level_cm",
+    "drainage_blockage",
+    "road_damage",
+    "power_outage",
+    "elevation_m",
+    "community_reports",
+    "avg_report_severity"
+  ],
+  "feature_importance": {
+    "rainfall_mm": 0.2081,
+    "wind_speed_kmh": 0.0808,
+    "temperature_c": 0.0466,
+    "humidity_pct": 0.0473,
+    "water_level_cm": 0.177,
+    "drainage_blockage": 0.1113,
+    "road_damage": 0.067,
+    "power_outage": 0.0245,
+    "elevation_m": 0.0637,
+    "community_reports": 0.101,
+    "avg_report_severity": 0.0727
+  }
+}
